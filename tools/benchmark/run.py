@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Run the unchanged core, live playback and block processor, entirely headless."""
+"""Benchmark the extracted library, including physics-only blocks."""
 import argparse
 import hashlib
 import json
@@ -16,7 +16,7 @@ from cases import BOWL, cases, references
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-BUILD = ROOT / "build/session1"
+BUILD = ROOT / "build/benchmark"
 EVENT = struct.Struct("<9d")
 STATE = struct.Struct("<2d")
 getcontext().prec = 60
@@ -27,14 +27,14 @@ def check(ok, message):
         raise ValueError(message)
 
 
-def probe(c, mode, audit=False):
+def probe(c, mode, audit=False, executable=BUILD / "probe"):
     data = c.get("coefficients") or c["segments"]
     args = [mode, c["limit"], c.get("balls", 1), c.get("block", 0), c.get("rate", 0),
             *c["state"], c["restitution"], c["xmax"], len(data),
             *(data if mode == "poly" else sum(data, []))]
     if mode == "spread":
         args.extend(sum(c["line"], []))
-    command = [BUILD / "probe"] + (["audit"] if audit else [])
+    command = [executable] + (["audit"] if audit else [])
     return subprocess.check_output(command, input=" ".join(map(str, args)).encode(), timeout=180)
 
 
@@ -169,19 +169,18 @@ def timing(values, budget):
 
 def process(c):
     data = probe(c, c["mode"])
-    cursor = hits = notes = largest = bad = 0
+    cursor = hits = largest = bad = 0
     digest = hashlib.sha256()
     cpu, wall, bursts, burst_wall = [], [], [], []
     budget = 1e6*c["block"]/c["rate"]
-    samples = []
-    for i in range(c["limit"]):
-        us, elapsed, n, m = struct.unpack_from("<4d", data, cursor)
+    for _ in range(c["limit"]):
+        us, elapsed, n = struct.unpack_from("<3d", data, cursor)
         cpu.append(us)
         wall.append(elapsed)
-        n, m = int(n), int(m)
+        n = int(n)
         largest = max(largest, n)
-        start = cursor + 16  # include the two counts and everything except clocks
-        cursor += 32
+        start = cursor + 16  # include the count and everything except clocks
+        cursor += 24
         if n == 100:
             bursts.append(us)
             burst_wall.append(elapsed)
@@ -191,29 +190,22 @@ def process(c):
             bad += seq != hits or (c["mode"] == "blocks" and
                                   (ball != hits % 100 or t != .125 + .25*(hits//100)))
             hits += 1
-        for _ in range(m):
-            kind, pitch, velocity, channel, offset, ball, t = struct.unpack_from("<7d", data, cursor)
-            cursor += 56
-            if kind == 0:
-                samples.append(i*c["block"] + int(offset))
-                notes += 1
         digest.update(data[start:cursor])
     check(cursor == len(data), "misaligned block stream")
-    row = dict(input=c, hits=hits, note_ons=notes, max_hits_per_block=largest, bad_hits=bad,
-               stream_sha256=digest.hexdigest(), budget_us=budget, cpu=timing(cpu, budget),
+    row = dict(input=c, hits=hits, max_hits_per_block=largest, bad_hits=bad,
+               physics_sha256=digest.hexdigest(), budget_us=budget, cpu=timing(cpu, budget),
                wall=timing(wall, budget), bursts_100=len(bursts))
     if bursts:
         row["burst_cpu"] = timing(bursts, budget)
         row["burst_wall"] = timing(burst_wall, budget)
     if c["mode"] == "blocks":
         row["expected_hits"] = 4800
-        row["on_samples_equal"] = samples == list(range(6000, 576000, 12000))
     return row
 
 
 def blocks(c):
     row = process(c)
-    row["replay_equal"] = row["stream_sha256"] == process(c)["stream_sha256"]
+    row["replay_equal"] = row["physics_sha256"] == process(c)["physics_sha256"]
     print(c["mode"], c["block"], row["hits"], "hits, max CPU us", row["cpu"]["max_us"], flush=True)
     return row
 
@@ -223,7 +215,7 @@ def environment():
         return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
     compiler, flags, fp = (BUILD/"compiler.txt").read_text().splitlines()
     return dict(revision=git("rev-parse", "HEAD"),
-                production_changes=git("status", "--short", "--", "src", "config"),
+                production_changes=git("status", "--short", "--", "src", "include", "config"),
                 system=platform.platform(), kernel=platform.version(),
                 python=platform.python_version(), compiler=compiler, flags=flags.strip(),
                 fp_flags=fp.split(";"), clock="CLOCK_THREAD_CPUTIME_ID",
@@ -241,8 +233,50 @@ def stable(obj):
     return obj
 
 
+def check_block_hits(row, original, executable):
+    """Authenticate the original stream before comparing its hit records."""
+    c = row["input"]
+    check(c == original["input"], "different workload")
+    reference = probe(c, c["mode"], executable=executable)
+    native = probe(c, c["mode"])
+    digest = hashlib.sha256()
+    physics = hashlib.sha256()
+    src = dst = 0
+    for block in range(c["limit"]):
+        n, m = map(int, STATE.unpack_from(reference, src+16))
+        check(struct.unpack_from("<d", native, dst+16)[0] == n, f"hit count at block {block}")
+        end = src + 32 + 64*n + 56*m
+        digest.update(reference[src+16:end])
+        physics.update(native[dst+16:dst+24+64*n])
+        dst += 24
+        for j in range(n):
+            t, *fields, ball, seq = struct.unpack_from("<8d", native, dst)
+            # HitMark stores position, outgoing normal and speed as floats.
+            display = struct.unpack("<5f", struct.pack("<5f", *fields))
+            record = struct.pack("<8d", t, *display, ball, seq)
+            offset = src + 32 + 64*j
+            check(record == reference[offset:offset+64], f"hit {j} at block {block}")
+            dst += 64
+        src = end
+    check(src == len(reference) and dst == len(native), "unexpected block payload")
+    check(digest.hexdigest() == original["stream_sha256"], "Session 1 probe differs from baseline")
+    check(physics.hexdigest() == row["physics_sha256"], "physics replay differs")
+
+
+def comparable(result):
+    # Session 1 hashes interleave hits and MIDI. Only their aggregate physics
+    # fields can be compared without the original synth adapter.
+    data = stable(result)
+    for row in data["blocks"]:
+        for key in ("note_ons", "on_samples_equal", "stream_sha256", "physics_sha256"):
+            row.pop(key, None)
+    return data
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--session1-probe", type=Path,
+                        help="also verify each block hit against the original Session 1 executable")
     parser.add_argument("--check", action="store_true", help="compare deterministic results to baseline.json")
     args = parser.parse_args()
     subprocess.run(["cmake", "-S", HERE, "-B", BUILD, "-DCMAKE_BUILD_TYPE=Release"], check=True)
@@ -258,15 +292,20 @@ def main():
     ok = all(v["replay_equal"] for v in runs + result["blocks"])
     if not ok:
         print("Replay differs", file=sys.stderr)
+    if args.session1_probe:
+        frozen = json.loads((HERE/"baseline.json").read_text())
+        for row, original in zip(result["blocks"], frozen["blocks"]):
+            check_block_hits(row, original, args.session1_probe.resolve())
+        print("All block hits match the original probe at Session 1 display precision.")
     if args.check:
-        expected = stable(json.loads((HERE/"baseline.json").read_text()))
-        actual = stable(json.loads(output.read_text()))
+        expected = comparable(json.loads((HERE/"baseline.json").read_text()))
+        actual = comparable(json.loads(output.read_text()))
         for key in expected.keys() | actual.keys():
             if expected.get(key) != actual.get(key):
                 print("Baseline differs:", key, file=sys.stderr)
                 ok = False
         if ok:
-            print("Deterministic results match the recorded baseline, including known limitations.")
+            print("Trajectory fields and block aggregates match Session 1. Physics replays match. No MIDI comparison.")
     return 0 if ok else 1
 
 

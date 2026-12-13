@@ -5,7 +5,7 @@ import unittest
 from fractions import Fraction as F
 
 from cases import cases, references
-from run import EVENT, measure, stable
+from run import EVENT, comparable, measure, stable
 
 
 CASES = {c["name"]: c for c in cases()}
@@ -49,6 +49,13 @@ class BenchmarkTest(unittest.TestCase):
             m = measure(CASES["bowl-dyadic"], data, b"", None)
             self.assertEqual(m["first_sequence_change"], 2)
             self.assertEqual(m["duplicate_contacts"], int(t == 1))
+
+    def test_block_projection(self):
+        old = dict(hits=100, stream_sha256="full", note_ons=1, on_samples_equal=True)
+        new = dict(hits=100, physics_sha256="physics")
+        self.assertEqual(comparable(dict(blocks=[old])), comparable(dict(blocks=[new])))
+        new["hits"] -= 1
+        self.assertNotEqual(comparable(dict(blocks=[old])), comparable(dict(blocks=[new])))
 
     def test_comparison(self):
         a = dict(cpu={"max_us": 4}, event_sha256="a", replay_equal=True)

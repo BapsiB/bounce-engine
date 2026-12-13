@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Only the Python driver speaks this local protocol. Emit fields explicitly, never padding.
-#include "rt_engine.hpp"
+#include "bounce/engine.hpp"
+
+#include <algorithm>
 
 #include <bit>
 #include <chrono>
@@ -14,7 +16,7 @@
 
 namespace {
 using namespace bounce::core;
-using namespace bounce::plugin;
+using namespace bounce::live;
 using Event = events::CollisionEvent;
 using Wall = std::chrono::steady_clock;
 static_assert(std::endian::native == std::endian::little && sizeof(double) == 8);
@@ -55,22 +57,23 @@ struct Input {
       poly = curve::compile_polynomial(coeff);
     } else {
       setup.gravity = p.g;
-      setup.line_count = 0;
       for (int i = 0; i < count; ++i) {
         curve::Vec2 a{}, b{}, c{};
         std::cin >> a.x >> a.y >> b.x >> b.y >> c.x >> c.y;
         setup.curve.segments.push_back(curve::compile_quadratic_bezier(a, b, c));
       }
       for (int i = 0; i < balls; ++i)
-        setup.balls.push_back({i, p, ball.restitution, true});
+        setup.balls.push_back({i, p, ball.restitution});
       if (mode == "spread") {
-        std::cin >> setup.line_p0.x >> setup.line_p0.y >> setup.line_p1.x >> setup.line_p1.y;
-        setup.balls.clear();
-        setup.line_count = balls;
-        regenerate_line_balls(setup);
+        curve::Vec2 a{}, b{};
+        std::cin >> a.x >> a.y >> b.x >> b.y;
+        for (int i = 0; i < balls; ++i) {
+          const double t = balls == 1 ? 0.5 : static_cast<double>(i) / (balls - 1);
+          setup.balls[i].init.x0 = (1.0 - t) * a.x + t * b.x;
+          setup.balls[i].init.y0 = (1.0 - t) * a.y + t * b.y;
+        }
       }
-      recompute_domain(setup);
-      require(setup.domain_max == bound);
+      require(setup.curve.segments.back().control[2].x == bound);
     }
     require(bool(std::cin));
   }
@@ -143,33 +146,31 @@ void trajectory(const Input& in, bool audit) {
 }
 
 void blocks(const Input& in) {
-  RtEngine engine(in.setup);
-  engine.load(in.setup, true);
-  MidiEmitBuffer midi;
-  DisplaySnapshot view;
-  std::array<HitMark, kMaxStepsPerAdvance> hits{};
-  int total = 0;
+  LivePlayback sim;
+  sim.reset(in.setup);
+  sim.prime();
+  sim.presolve(kMaxLiveBalls);
   for (int i = 0; i < in.limit; ++i) {
     const auto wall = Wall::now();
     const double start = cpu_us();
-    engine.process(in.block, in.rate, midi);
+    sim.clear_diag_events();
+    const auto n = sim.advance_to(((i + 1) * in.block - 0.5) / in.rate);
+    sim.presolve(std::clamp(static_cast<int>(in.block * 4000.0 / in.rate), 1, kMaxLiveBalls));
     const double cpu = cpu_us() - start;
     const double elapsed = std::chrono::duration<double, std::micro>(Wall::now() - wall).count();
-    const int n = engine.read_hits(hits.data(), hits.size());
-    total += n;
-    require(engine.read_display(view) && view.collision_count == total && !engine.hits_dropped());
-    write_row(cpu, elapsed, n, midi.size());
+    require(!sim.diag_dropped() && n == static_cast<int>(sim.diag_events().size()));
+    write_row(cpu, elapsed, n);
     for (int j = 0; j < n; ++j) {
-      const auto& h = hits[j];
-      write_row(h.t, h.x, h.y, h.nx, h.ny, h.speed, h.ball, h.seq);
+      const auto& e = sim.diag_events()[j];
+      const auto& h = sim.diag_hit_points()[j];
+      write_row(e.t, h.x, h.y, h.nx, h.ny, e.impact_speed, e.ball_id, e.seq);
     }
-    for (const auto& m : midi)
-      write_row(m.kind, m.pitch, m.velocity, m.channel, m.sample_offset, m.ball_id, m.t);
   }
 }
 } // namespace
 
 int main(int argc, char**) {
+  const ScopedIeeeSubnormals ieee;
   const Input in;
   if (in.mode == "blocks" || in.mode == "spread") blocks(in);
   else trajectory(in, argc > 1);
