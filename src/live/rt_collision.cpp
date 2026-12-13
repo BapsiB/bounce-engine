@@ -6,7 +6,7 @@
 // argument-dependent lookup cannot pick the engine's allocating version.
 // Keep each expression exactly as the engine writes it: operand order is part of the
 // result under -ffp-contract=off.
-#include "rt_collision.hpp"
+#include "bounce/live/rt_collision.hpp"
 
 #include "bounce/numerics/double_double.hpp"
 
@@ -22,7 +22,7 @@
 #pragma clang diagnostic ignored "-Wfloat-equal"
 #endif
 
-namespace bounce::plugin::rt {
+namespace bounce::live::rt {
 namespace {
 
 using bounce::core::curve::BezierKind;
@@ -846,4 +846,4 @@ BallCollisionStep step_ball_next_collision_bezier(const CompiledPiecewiseBezier&
   return s_best;
 }
 
-} // namespace bounce::plugin::rt
+} // namespace bounce::live::rt

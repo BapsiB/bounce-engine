@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // D37: the real-time collision search must equal the frozen engine's, bit for bit.
-#include "plugin_test_util.hpp"
-#include "rt_collision.hpp"
+#include "live_test_util.hpp"
+#include "bounce/live/rt_collision.hpp"
 
 #include <doctest/doctest.h>
 
@@ -11,7 +11,7 @@
 
 using bounce::core::engine::BallCollisionStep;
 using bounce::core::engine::BallisticInit;
-using bounce::plugin::test::same_step;
+using bounce::live::test::same_step;
 
 namespace {
 
@@ -28,7 +28,7 @@ void compare_one(const bounce::core::curve::CompiledPiecewiseBezier& curve,
   const BallCollisionStep want = bounce::core::engine::step_ball_next_collision_bezier(
       curve, init, x_min, x_max, depart_segment, depart_s);
   const BallCollisionStep got =
-      bounce::plugin::rt::step_ball_next_collision_bezier(curve, init, x_min, x_max, depart_segment,
+      bounce::live::rt::step_ball_next_collision_bezier(curve, init, x_min, x_max, depart_segment,
                                                           depart_s);
   ++tally.cases;
   if (want.found) {
@@ -55,7 +55,7 @@ TEST_CASE("D37 rt search equals the frozen engine: free flights over random curv
   std::uniform_real_distribution<double> u(0.0, 1.0);
   Tally tally;
   for (int c = 0; c < 400; ++c) {
-    const auto curve = bounce::plugin::test::random_curve(rng, /*allow_cubic=*/true, u(rng) < 0.7);
+    const auto curve = bounce::live::test::random_curve(rng, /*allow_cubic=*/true, u(rng) < 0.7);
     double dmin = curve.segments.front().control[0].x;
     double dmax = curve.segments.back().control[curve.segments.back().kind ==
                                                         bounce::core::curve::BezierKind::Cubic
@@ -85,7 +85,7 @@ TEST_CASE("D37 rt search equals the frozen engine: departures from the curve") {
   std::uniform_real_distribution<double> u(0.0, 1.0);
   Tally tally;
   for (int c = 0; c < 400; ++c) {
-    const auto curve = bounce::plugin::test::random_curve(rng, /*allow_cubic=*/true, u(rng) < 0.7);
+    const auto curve = bounce::live::test::random_curve(rng, /*allow_cubic=*/true, u(rng) < 0.7);
     const double dmin = curve.segments.front().control[0].x;
     const auto& last = curve.segments.back();
     const double dmax =
@@ -125,8 +125,7 @@ TEST_CASE("D37 rt search equals the frozen engine: departures from the curve") {
 
 TEST_CASE("D37 rt search equals the frozen engine: grazing and degenerate inputs") {
   Tally tally;
-  auto setup = bounce::plugin::make_default_live_setup();
-  bounce::plugin::recompute_domain(setup);
+  auto setup = bounce::live::test::make_bowl(1, 6.0);
   const auto& curve = setup.curve;
   // Horizontal skims at the bottom (y = 0.5 is the flat bottom), tiny speeds, zero g,
   // huge speeds, starts outside the domain.
@@ -139,7 +138,7 @@ TEST_CASE("D37 rt search equals the frozen engine: grazing and degenerate inputs
       {-3.0, 2.0, 3.0, 5.0, 1e-12},        {2.0, 100.0, 0.25, 0.0, 30.0},
   };
   for (const auto& init : cases) {
-    const double x_bound = init.vx >= 0.0 ? setup.domain_max : setup.domain_min;
+    const double x_bound = init.vx >= 0.0 ? 6.0 : -6.0;
     compare_one(curve, init, init.x0, x_bound, -1, 0.0, tally);
     compare_one(curve, init, init.x0, x_bound, 0, 0.5, tally);
     compare_one(curve, init, init.x0, x_bound, 1, 0.0, tally);

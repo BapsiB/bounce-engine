@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-// Shared helpers for bounce-plugin-tests: bit-exact comparisons and random setups.
+// Shared helpers for live tests: bit-exact comparisons and random setups.
 
-#include "collision_midi.hpp"
-#include "live_playback.hpp"
+#include "bounce/live/live_playback.hpp"
 
 #include "bounce/curve/bezier.hpp"
 #include "bounce/engine/vca.hpp"
@@ -12,12 +11,11 @@
 
 #include <bit>
 #include <cstdint>
-#include <map>
 #include <random>
 #include <string>
 #include <vector>
 
-namespace bounce::plugin::test {
+namespace bounce::live::test {
 
 inline bool same_bits(double a, double b) {
   return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b);
@@ -48,16 +46,22 @@ inline bounce::core::engine::BallCollisionStep engine_search(
                                                                depart_segment, depart_s);
 }
 
-// A bowl like the default line's, rim at `rim_y`, n balls on the default ball line.
-inline LiveSetup make_bowl(int n_balls, double rim_y, double gravity = 11.0) {
-  auto setup = make_default_live_setup();
-  setup.curve.segments[0].control[0] = {-6.0, rim_y};
-  setup.curve.segments[1].control[2] = {6.0, rim_y};
+inline void place_line(LiveSetup& setup, int n, core::curve::Vec2 a, core::curve::Vec2 b) {
+  setup.balls.clear();
+  for (int i = 0; i < n; ++i) {
+    const double t = n == 1 ? 0.5 : static_cast<double>(i) / (n - 1);
+    setup.balls.push_back({i, {(1.0 - t) * a.x + t * b.x, (1.0 - t) * a.y + t * b.y,
+                                0, 0, setup.gravity}, 1});
+  }
+}
+
+inline LiveSetup make_bowl(int n, double rim_y, double gravity = 11.0) {
+  LiveSetup setup;
+  setup.curve.segments = {
+      core::curve::compile_quadratic_bezier({-6, rim_y}, {-3, 0.5}, {0, 0.5}),
+      core::curve::compile_quadratic_bezier({0, 0.5}, {3, 0.5}, {6, rim_y})};
   setup.gravity = gravity;
-  setup.line_count = n_balls;
-  regenerate_line_balls(setup);
-  sync_shared_controls(setup);
-  recompute_domain(setup);
+  place_line(setup, n, {-5, 7}, {5, 7});
   return setup;
 }
 
@@ -100,13 +104,12 @@ inline bounce::core::curve::CompiledPiecewiseBezier random_curve(std::mt19937_64
 // A random quadratic live setup (the plugin's own curve family) with n balls.
 inline LiveSetup random_live_setup(std::mt19937_64& rng, int n_balls) {
   std::uniform_real_distribution<double> u(0.0, 1.0);
-  LiveSetup setup = make_default_live_setup();
+  LiveSetup setup;
   setup.curve = random_curve(rng, /*allow_cubic=*/false, /*monotone=*/u(rng) < 0.7);
   setup.gravity = 4.0 + 20.0 * u(rng);
-  setup.line_p0 = {-5.0 + 2.0 * u(rng), 7.5 + 2.0 * u(rng)};
-  setup.line_p1 = {3.0 + 2.0 * u(rng), 7.5 + 2.0 * u(rng)};
-  setup.line_count = n_balls;
-  regenerate_line_balls(setup);
+  core::curve::Vec2 a = {-5.0 + 2.0 * u(rng), 7.5 + 2.0 * u(rng)};
+  core::curve::Vec2 end = {3.0 + 2.0 * u(rng), 7.5 + 2.0 * u(rng)};
+  place_line(setup, n_balls, a, end);
   // Some balls thrown sideways or up, so the vx != 0 search runs from the first drop.
   for (auto& b : setup.balls) {
     if (u(rng) < 0.5) {
@@ -114,8 +117,6 @@ inline LiveSetup random_live_setup(std::mt19937_64& rng, int n_balls) {
       b.init.vy = (u(rng) - 0.3) * 4.0;
     }
   }
-  sync_shared_controls(setup);
-  recompute_domain(setup);
   return setup;
 }
 
@@ -135,47 +136,4 @@ inline std::vector<bounce::core::events::CollisionEvent> run_events(LivePlayback
   return all;
 }
 
-// B2.3: one voice per key (D39), as a synth sees the stream. Every note-on finds its key
-// silent, every note-off finds it sounding; `sounding` is left with the keys still on at the
-// end. Returns false at the first breach, with `why` saying where.
-inline bool keys_balanced(const std::vector<MidiEmit>& emits, std::map<int, int>* sounding_out,
-                          std::string* why = nullptr) {
-  std::map<int, int> on; // key → index of its note-on
-  for (std::size_t i = 0; i < emits.size(); ++i) {
-    const auto& e = emits[i];
-    const int key = midi_key_index(e.channel, e.pitch);
-    const bool is_on = on.count(key) != 0;
-    if (e.kind == MidiEmitKind::NoteOn ? is_on : !is_on) {
-      if (why != nullptr) {
-        *why = std::string(e.kind == MidiEmitKind::NoteOn ? "note-on on a sounding key "
-                                                         : "note-off on a silent key ") +
-               std::to_string(e.pitch) + " at emit " + std::to_string(i) + " (ball " +
-               std::to_string(e.ball_id) + ")";
-      }
-      return false;
-    }
-    if (e.kind == MidiEmitKind::NoteOn) {
-      on[key] = static_cast<int>(i);
-    } else {
-      on.erase(key);
-    }
-  }
-  if (sounding_out != nullptr) {
-    *sounding_out = on;
-  }
-  return true;
-}
-
-// The same, and nothing left sounding at the end.
-inline bool keys_balanced_and_silent(const std::vector<MidiEmit>& emits, std::string* why = nullptr) {
-  std::map<int, int> left;
-  if (!keys_balanced(emits, &left, why)) {
-    return false;
-  }
-  if (!left.empty() && why != nullptr) {
-    *why = std::to_string(left.size()) + " notes still sounding at the end";
-  }
-  return left.empty();
-}
-
-} // namespace bounce::plugin::test
+} // namespace bounce::live::test

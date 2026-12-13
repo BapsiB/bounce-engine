@@ -2,9 +2,7 @@
 // B1.5: solving contacts ahead (LivePlayback::presolve, called by RtEngine after each
 // segment) must change no event, whatever the budget, the block size, the setup or a
 // gravity change in the middle; and it must actually take work off the contacts.
-#include "plugin_test_util.hpp"
-
-#include "rt_engine.hpp"
+#include "live_test_util.hpp"
 
 #include <doctest/doctest.h>
 
@@ -13,9 +11,9 @@
 #include <vector>
 
 using bounce::core::events::CollisionEvent;
-using bounce::plugin::LivePlayback;
-using bounce::plugin::LiveSetup;
-using bounce::plugin::test::same_event;
+using bounce::live::LivePlayback;
+using bounce::live::LiveSetup;
+using bounce::live::test::same_event;
 
 namespace {
 
@@ -63,7 +61,7 @@ bool same_events(const std::vector<CollisionEvent>& a, const std::vector<Collisi
 } // namespace
 
 TEST_CASE("B1.5 presolve changes no event: 100-ball bowl, budgets and block sizes") {
-  const auto setup = bounce::plugin::test::make_bowl(100, 9.0);
+  const auto setup = bounce::live::test::make_bowl(100, 9.0);
   static LivePlayback ref;
   static LivePlayback ahead;
   for (double block : {32.0 / 96000.0, 32.0 / 48000.0, 512.0 / 44100.0}) {
@@ -83,7 +81,7 @@ TEST_CASE("B1.5 presolve changes no event: 100-ball bowl, budgets and block size
 }
 
 TEST_CASE("B1.5 presolve changes no event: gravity changed once, and moved at every block") {
-  const auto setup = bounce::plugin::test::make_bowl(40, 9.0);
+  const auto setup = bounce::live::test::make_bowl(40, 9.0);
   static LivePlayback ref;
   static LivePlayback ahead;
   for (bool wobble : {false, true}) {
@@ -108,7 +106,7 @@ TEST_CASE("B1.5 presolve changes no event: random setups") {
   int identical = 0;
   for (int k = 0; k < 16; ++k) {
     const int n = 1 + static_cast<int>(u(rng) * 8.0);
-    const auto setup = bounce::plugin::test::random_live_setup(rng, n);
+    const auto setup = bounce::live::test::random_live_setup(rng, n);
     const double block = (16.0 + u(rng) * 2000.0) / 48000.0;
     const int budget = 1 + static_cast<int>(u(rng) * 4.0);
     const double t_switch = u(rng) < 0.5 ? -1.0 : u(rng) * 8.0;

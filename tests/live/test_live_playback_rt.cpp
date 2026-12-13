@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // B1.1: the cached real-time playback must give the events the pre-B1.1 live path gave
 // (frozen engine, every ball re-solved on every step), bit for bit.
-#include "plugin_test_util.hpp"
+#include "live_test_util.hpp"
 
 #include "bounce/scenario/calibration_loader.hpp"
 
@@ -11,17 +11,17 @@
 #include <string>
 #include <vector>
 
-using bounce::plugin::LivePlayback;
-using bounce::plugin::LiveSetup;
-using bounce::plugin::test::run_events;
-using bounce::plugin::test::same_bits;
-using bounce::plugin::test::same_event;
+using bounce::live::LivePlayback;
+using bounce::live::LiveSetup;
+using bounce::live::test::run_events;
+using bounce::live::test::same_bits;
+using bounce::live::test::same_event;
 
 namespace {
 
 // Reference: the C-004 live path before B1.1 â€” frozen engine search, no cache.
 void make_reference(LivePlayback& pb, const LiveSetup& setup) {
-  pb.set_collision_search(&bounce::plugin::test::engine_search);
+  pb.set_collision_search(&bounce::live::test::engine_search);
   pb.set_cache_steps(false);
   pb.reset(setup);
 }
@@ -86,21 +86,20 @@ void check_same(const char* name, const LiveSetup& setup, double seconds, double
 
 TEST_CASE("B1.1 cached rt playback equals the pre-B1.1 live path: default and bowl setups") {
   for (int n : {1, 3, 10}) {
-    auto setup = bounce::plugin::make_default_live_setup();
-    setup.line_count = n;
-    bounce::plugin::regenerate_line_balls(setup);
+    auto setup = bounce::live::test::make_bowl(n, 6.0);
     check_same(("default N=" + std::to_string(n)).c_str(), setup, 20.0, 1.0 / 60.0);
   }
-  check_same("bowl N=8, 512-sample blocks", bounce::plugin::test::make_bowl(8, 9.0), 20.0,
+  check_same("bowl N=8, 512-sample blocks", bounce::live::test::make_bowl(8, 9.0), 20.0,
              512.0 / 48000.0);
 }
 
 TEST_CASE("B1.1 cached rt playback equals the pre-B1.1 live path: bug001 fixture") {
+  // Initial conditions from tests/fixtures/bug001.json, without a setup parser.
   LiveSetup setup;
-  std::string err;
-  const std::string path =
-      std::string(BOUNCE_SOURCE_DIR) + "/tests/fixtures/bug001.json";
-  REQUIRE_MESSAGE(bounce::plugin::load_setup_json(path, setup, err), err);
+  using bounce::core::curve::compile_quadratic_bezier;
+  setup.curve.segments = {compile_quadratic_bezier({0, 6}, {3, .5}, {6, .5}),
+                          compile_quadratic_bezier({6, .5}, {9, .5}, {12, 6})};
+  bounce::live::test::place_line(setup, 9, {1, 7}, {11, 7});
   check_same("bug001", setup, 30.0, 1.0 / 120.0);
 }
 
@@ -116,14 +115,13 @@ TEST_CASE("B1.1 cached rt playback equals the pre-B1.1 live path: calibration BÃ
     setup.balls.clear();
     for (int i = 0; i < sc.ball_count; ++i) {
       const auto& b = sc.balls[static_cast<std::size_t>(i)];
-      bounce::plugin::LiveBallSpec spec;
+      bounce::live::LiveBallSpec spec;
       spec.ball_id = b.ball_id;
       spec.init = b.init;
       spec.restitution = b.restitution;
       setup.balls.push_back(spec);
       setup.gravity = b.init.g;
     }
-    setup.line_count = sc.ball_count;
     check_same(rel, setup, 20.0, 1.0 / 100.0);
   }
 }
@@ -134,7 +132,7 @@ TEST_CASE("B1.1 cached rt playback equals the pre-B1.1 live path: random setups"
   int compared = 0;
   for (int k = 0; k < 16; ++k) {
     const int n = 1 + static_cast<int>(u(rng) * 6.0);
-    const auto setup = bounce::plugin::test::random_live_setup(rng, n);
+    const auto setup = bounce::live::test::random_live_setup(rng, n);
     const double block = (16.0 + u(rng) * 2000.0) / 48000.0;
     const auto c = compare_runs(setup, 10.0, block);
     if (!c.same) {
@@ -147,7 +145,7 @@ TEST_CASE("B1.1 cached rt playback equals the pre-B1.1 live path: random setups"
 }
 
 TEST_CASE("B1.1 events do not depend on the block size") {
-  const auto setup = bounce::plugin::test::make_bowl(100, 9.0);
+  const auto setup = bounce::live::test::make_bowl(100, 9.0);
   static LivePlayback pb;
   std::vector<std::vector<bounce::core::events::CollisionEvent>> runs;
   for (double block : {32.0 / 48000.0, 512.0 / 48000.0, 1.0 / 60.0, 4096.0 / 44100.0}) {
@@ -180,7 +178,7 @@ TEST_CASE("B1.1 events do not depend on the block size") {
 }
 
 TEST_CASE("B1.1 prime() and restart() change nothing") {
-  const auto setup = bounce::plugin::test::make_bowl(20, 9.0);
+  const auto setup = bounce::live::test::make_bowl(20, 9.0);
   static LivePlayback a;
   static LivePlayback b;
   a.reset(setup);

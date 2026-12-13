@@ -8,7 +8,7 @@
 // allocations per search, measured), so it cannot run on the audio thread.
 // This is the same algorithm with fixed-size arrays in place of the vectors: the
 // same floating-point operations in the same order, so the result is bit-identical.
-// bounce-plugin-tests checks that against the frozen engine (tests/plugin/).
+// The differential tests compare both paths (tests/live/).
 //
 // Rules for this file:
 // - no heap allocation, no locks, no exceptions, no I/O;
@@ -19,7 +19,7 @@
 #include "bounce/engine/ballistic.hpp"
 #include "bounce/engine/vca.hpp"
 
-namespace bounce::plugin::rt {
+namespace bounce::live::rt {
 
 // Same contract as bounce::core::engine::step_ball_next_collision_bezier.
 // One difference that does not change the result: the engine always runs the
@@ -30,4 +30,4 @@ bounce::core::engine::BallCollisionStep step_ball_next_collision_bezier(
     const bounce::core::engine::BallisticInit& init, double x_min, double x_max,
     int depart_segment = -1, double depart_s = 0.0) noexcept;
 
-} // namespace bounce::plugin::rt
+} // namespace bounce::live::rt
