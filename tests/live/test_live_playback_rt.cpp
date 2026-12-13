@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// B1.1: the cached real-time playback must give the events the pre-B1.1 live path gave
-// (frozen engine, every ball re-solved on every step), bit for bit.
+// Check cache transparency for the default hybrid and legacy sampled search.
+// The latter must still match the pre-B1.1 allocating engine bit for bit.
 #include "live_test_util.hpp"
+#include "bounce/live/rt_collision.hpp"
 
 #include "bounce/scenario/calibration_loader.hpp"
 
@@ -19,27 +20,20 @@ using bounce::live::test::same_event;
 
 namespace {
 
-// Reference: the C-004 live path before B1.1 — frozen engine search, no cache.
-void make_reference(LivePlayback& pb, const LiveSetup& setup) {
-  pb.set_collision_search(&bounce::live::test::engine_search);
-  pb.set_cache_steps(false);
-  pb.reset(setup);
-}
-
-// B1.1 path: real-time search copy, cached steps (the defaults).
-void make_rt(LivePlayback& pb, const LiveSetup& setup) { pb.reset(setup); }
-
 struct Compared {
   std::size_t events = 0;
   bool same = true;
   std::string first_diff;
 };
 
-Compared compare_runs(const LiveSetup& setup, double seconds, double block_dur) {
+Compared compare_runs(const LiveSetup& setup, double seconds, double block_dur, bool legacy) {
   static LivePlayback ref; // ~40 KB each: static, not on the stack
   static LivePlayback rt;
-  make_reference(ref, setup);
-  make_rt(rt, setup);
+  ref.set_collision_search(legacy ? &bounce::live::test::engine_search : nullptr);
+  ref.set_cache_steps(false);
+  ref.reset(setup);
+  rt.set_collision_search(legacy ? &bounce::live::rt::step_ball_next_collision_bezier : nullptr);
+  rt.reset(setup);
   const auto a = run_events(ref, seconds, block_dur);
   const auto b = run_events(rt, seconds, block_dur);
   Compared out;
@@ -74,17 +68,17 @@ Compared compare_runs(const LiveSetup& setup, double seconds, double block_dur) 
 }
 
 void check_same(const char* name, const LiveSetup& setup, double seconds, double block_dur) {
-  const auto c = compare_runs(setup, seconds, block_dur);
-  const std::string line = std::string(name) + ": events=" + std::to_string(c.events) +
-                           (c.same ? " identical" : " DIFFER at " + c.first_diff);
-  MESSAGE(line);
-  CHECK(c.same);
-  CHECK(c.events > 0);
+  for (bool legacy : {false, true}) {
+    const auto c = compare_runs(setup, seconds, block_dur, legacy);
+    INFO(name << " legacy=" << legacy << " first difference " << c.first_diff);
+    CHECK(c.same);
+    CHECK(c.events > 0);
+  }
 }
 
 } // namespace
 
-TEST_CASE("B1.1 cached rt playback equals the pre-B1.1 live path: default and bowl setups") {
+TEST_CASE("cached and uncached playback agree for hybrid and sampled search: default and bowl setups") {
   for (int n : {1, 3, 10}) {
     auto setup = bounce::live::test::make_bowl(n, 6.0);
     check_same(("default N=" + std::to_string(n)).c_str(), setup, 20.0, 1.0 / 60.0);
@@ -93,7 +87,7 @@ TEST_CASE("B1.1 cached rt playback equals the pre-B1.1 live path: default and bo
              512.0 / 48000.0);
 }
 
-TEST_CASE("B1.1 cached rt playback equals the pre-B1.1 live path: bug001 fixture") {
+TEST_CASE("cached and uncached playback agree for hybrid and sampled search: bug001 fixture") {
   // Initial conditions from tests/fixtures/bug001.json, without a setup parser.
   LiveSetup setup;
   using bounce::core::curve::compile_quadratic_bezier;
@@ -103,7 +97,7 @@ TEST_CASE("B1.1 cached rt playback equals the pre-B1.1 live path: bug001 fixture
   check_same("bug001", setup, 30.0, 1.0 / 120.0);
 }
 
-TEST_CASE("B1.1 cached rt playback equals the pre-B1.1 live path: calibration Bézier curves") {
+TEST_CASE("cached and uncached playback agree for hybrid and sampled search: calibration Bézier curves") {
   for (const char* rel : {"/data/scenarios/calibration/t17/CF-E3-bezier-settle.json",
                           "/data/scenarios/calibration/t18/CF-E4b-bezier-valley-e1.json"}) {
     bounce::core::scenario::CalibrationScenario sc;
@@ -126,7 +120,7 @@ TEST_CASE("B1.1 cached rt playback equals the pre-B1.1 live path: calibration B�
   }
 }
 
-TEST_CASE("B1.1 cached rt playback equals the pre-B1.1 live path: random setups") {
+TEST_CASE("cached and uncached playback agree for hybrid and sampled search: random setups") {
   std::mt19937_64 rng(4242);
   std::uniform_real_distribution<double> u(0.0, 1.0);
   int compared = 0;
@@ -134,11 +128,11 @@ TEST_CASE("B1.1 cached rt playback equals the pre-B1.1 live path: random setups"
     const int n = 1 + static_cast<int>(u(rng) * 6.0);
     const auto setup = bounce::live::test::random_live_setup(rng, n);
     const double block = (16.0 + u(rng) * 2000.0) / 48000.0;
-    const auto c = compare_runs(setup, 10.0, block);
-    if (!c.same) {
-      MESSAGE("random setup " << k << " differs at " << c.first_diff);
+    for (bool legacy : {false, true}) {
+      const auto c = compare_runs(setup, 10.0, block, legacy);
+      INFO("setup " << k << " legacy=" << legacy << " first difference " << c.first_diff);
+      CHECK(c.same);
     }
-    CHECK(c.same);
     ++compared;
   }
   CHECK(compared == 16);

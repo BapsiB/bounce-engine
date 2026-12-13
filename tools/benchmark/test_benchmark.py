@@ -5,7 +5,7 @@ import unittest
 from fractions import Fraction as F
 
 from cases import cases, references
-from run import EVENT, comparable, measure, stable
+from run import EVENT, comparable, expected_results, measure, stable
 
 
 CASES = {c["name"]: c for c in cases()}
@@ -16,6 +16,22 @@ def event(t, x, seq):
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_hybrid_reference_preserves_frozen_core(self):
+        old, new = expected_results(True), expected_results(False)
+        self.assertEqual(len(new["physics_sha256"]), len(old["blocks"]))
+        self.assertEqual(new["blocks"], old["blocks"])
+        for name, row in old["trajectories"].items():
+            candidate = new["trajectories"][name]
+            self.assertEqual(candidate["input"], row["input"])
+            for mode in ("poly", "bezier"):
+                self.assertEqual(candidate.get(mode), row.get(mode))
+        close = new["trajectories"]["close"]
+        self.assertEqual(close["live"]["events"], 1)
+        self.assertEqual(close["metrics"]["peak_s"], 0)
+        self.assertEqual(close["bezier"]["events"], 0)
+        self.assertEqual(close["core_metrics"]["count_delta"], -1)
+        self.assertEqual(old["trajectories"]["close"]["live"]["events"], 0)
+
     def test_exact_pair(self):
         for name in ("separated", "close", "tangent", "near-miss"):
             c = CASES[name]

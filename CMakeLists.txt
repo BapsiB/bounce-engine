@@ -16,6 +16,7 @@ add_library(bounce-engine STATIC
   src/core/bounce/engine/vca.cpp
   src/core/bounce/engine/collision_sim.cpp
   src/live/rt_collision.cpp
+  src/live/hybrid_collision.cpp
   src/live/live_playback.cpp)
 add_library(bounce::engine ALIAS bounce-engine)
 target_compile_features(bounce-engine PUBLIC cxx_std_20)

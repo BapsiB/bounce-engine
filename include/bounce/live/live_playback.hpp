@@ -79,7 +79,7 @@ struct LiveBallDebug : LiveBallState {
 // collisions it can report (each step applies at most one).
 constexpr int kMaxStepsPerAdvance = 256;
 
-// Signature shared by the frozen engine's search and its real-time copy (D37).
+// Nonvertical search signature shared by the hybrid and sampled paths.
 using CollisionSearchFn = bounce::core::engine::BallCollisionStep (*)(
     const bounce::core::curve::CompiledPiecewiseBezier&, const bounce::core::engine::BallisticInit&,
     double x_min, double x_max, int depart_segment, double depart_s);
@@ -160,8 +160,8 @@ public:
   // The same times however the clock is cut into advances. Writes min(out.size(),
   // events) values. Allocation-free.
   void diag_next_hits(std::span<double> out) const;
-  // Which collision search to use (default: the real-time copy). Tests swap in the
-  // frozen engine to check that both give the same events bit for bit.
+  // Select before reset or restart. nullptr selects the default hybrid.
+  // The legacy rt::step_ball_next_collision_bezier replays the sampled search.
   void set_collision_search(CollisionSearchFn fn) {
     search_ = fn;
     for (auto& rt : balls_) {

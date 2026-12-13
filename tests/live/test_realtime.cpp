@@ -52,19 +52,26 @@ void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 
-int main() {
+int main(int argc, char**) {
   if (!check_guard()) return 1;
   bounce::live::LiveSetup setup;
-  setup.curve.segments = {
-      bounce::core::curve::compile_quadratic_bezier({-2, 2}, {0, -2}, {2, 2})};
-  setup.gravity = 64;
+  using bounce::core::curve::compile_quadratic_bezier;
+  const bool quartic = argc > 1;
+  if (quartic) {
+    setup.curve.segments = {compile_quadratic_bezier({-2.5, 1.25}, {-.75, 0}, {0, 0}),
+                            compile_quadratic_bezier({0, 0}, {.75, 0}, {2.5, 1.25})};
+    setup.gravity = 128;
+  } else {
+    setup.curve.segments = {compile_quadratic_bezier({-2, 2}, {0, -2}, {2, 2})};
+    setup.gravity = 64;
+  }
   for (int i = 0; i < 100; ++i)
-    setup.balls.push_back({i, {0, 1, i == 0 ? 0.0 : 8.0, 0, 64}, 1});
+    setup.balls.push_back({i, {0, quartic ? 1.3125 : 1., i == 0 ? 0.0 : 8.0, 0, setup.gravity}, 1});
   bounce::live::LivePlayback sim;
   sim.reset(setup);
 
   measuring = true;
-  sim.restart_with(64, setup.balls);
+  sim.restart_with(setup.gravity, setup.balls);
   sim.prime();
   sim.presolve(100);
   double next[100];

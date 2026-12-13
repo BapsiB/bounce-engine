@@ -34,12 +34,18 @@ The [drop example](examples/drop.cpp) uses [`bounce::live::LivePlayback`](includ
 4. Use `state(index)` for flight origin, velocity, departure coordinates and stop flags. `pose(index, t)` evaluates the current flight without applying contacts. Use the array index here, even if the ball ID differs. A ball with no further contact continues free flight. A physically settled ball stays at its last contact.
 5. Call `presolve(budget)` to cache later contacts. `set_gravity(g)` applies at each ball's next accepted rebound. `restart()` rewinds and `restart_with(g, launches)` replaces the launches on the current curve. Seeking backward restarts the simulation.
 
-The default live search, stepping, restart and numeric accessors use fixed storage after reset. `reset`, `first_flight`, text diagnostics (`debug_ball`) and offline simulation can allocate. Each advance processes at most 256 candidate steps, including rejected contacts. Use short time slices. A large seek may exhaust that budget before reaching every contact. Check `diag_dropped()` if accumulating across advances. The search override and cache toggle are for differential testing.
+The default live search, stepping, restart and numeric accessors use fixed storage after reset. `reset`, `first_flight`, text diagnostics (`debug_ball`) and offline simulation can allocate. Each advance processes at most 256 candidate steps, including rejected contacts. Use short time slices. A large seek may exhaust that budget before reaching every contact. Check `diag_dropped()` if accumulating across advances.
+
+### Live search and replay compatibility
+
+`LivePlayback` and `first_flight` use the [hybrid solver](src/live/hybrid_collision.cpp) for increasing-x quadratic segments. It solves directly in time when x is linear and uses derivative roots to bracket quartic crossings otherwise. Vertical launches keep their separate lookup. Unsupported geometry falls back to the sampled search.
+
+The hybrid recovers the first of the Session 1 contacts **7.63 µs apart**. Old launches may produce different trajectories or a different ordering of nearly simultaneous hits. To replay the old sampled search, call `playback.set_collision_search(bounce::live::rt::step_ball_next_collision_bezier)` before reset. Passing `nullptr` restores the default on the next reset. See the [solver comparison](tools/session4/README.md) for measured tradeoffs.
 
 ## Offline calculations and limits
 
 [`bounce::core::engine`](include/bounce/engine/collision_sim.hpp) exposes ballistic motion, [collision prediction](include/bounce/engine/vca.hpp) and bulk simulation. The single-ball array holds 256 events. The vector APIs support five balls and up to one million events. Polynomial routing depends on degree and restitution. The raw Bézier search skips vertical throws. Live playback handles them separately.
 
-Finite sampling can miss two nearby intersections. Both paths still miss the Session 1 pair **7.63 µs apart**. See [research](RESEARCH.md), [benchmark methods and results](tools/benchmark/README.md) and the [Session 3 handover](tools/benchmark/HANDOVER.md). Replays check the tested cases on the current build. They do not prove root completeness, indefinite stability or real-time deadlines.
+The offline Bézier path and legacy live search still miss the close pair. See [research](RESEARCH.md) and [benchmark methods and results](tools/benchmark/README.md). Replays check the tested cases on the current build. They do not prove root completeness, indefinite stability or real-time deadlines.
 
 Released under [GPL-3.0-only](COPYING). See [third-party notices](THIRD_PARTY.md).

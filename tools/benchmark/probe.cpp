@@ -79,6 +79,13 @@ struct Input {
   }
 };
 
+void prepare(LivePlayback& live, const LiveSetup& setup) {
+  live.reset(setup);
+#ifdef BOUNCE_BENCHMARK_LEGACY
+  live.set_collision_search(rt::step_ball_next_collision_bezier);
+#endif
+}
+
 // The offline event lacks y and outgoing vy. Audit polynomial runs outside the
 // timing window with the same public step/reflection calls, checking alignment.
 void polynomial_states(const Input& in, const std::vector<Event>& events) {
@@ -105,7 +112,7 @@ void trajectory(const Input& in, bool audit) {
   std::vector<State> states;
   std::vector<Event> events;
   if (in.mode == "live") {
-    live.reset(in.setup);
+    prepare(live, in.setup);
     events.reserve(in.limit);
     if (audit) states.reserve(in.limit);
   }
@@ -147,7 +154,7 @@ void trajectory(const Input& in, bool audit) {
 
 void blocks(const Input& in) {
   LivePlayback sim;
-  sim.reset(in.setup);
+  prepare(sim, in.setup);
   sim.prime();
   sim.presolve(kMaxLiveBalls);
   for (int i = 0; i < in.limit; ++i) {

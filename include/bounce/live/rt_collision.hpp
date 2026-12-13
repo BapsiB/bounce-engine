@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-// Real-time copy of the frozen engine's Bézier collision search (decision D37, B1.1).
+// Legacy real-time copy of the frozen engine's sampled search (decision D37, B1.1).
+// LivePlayback uses the hybrid by default. This copy remains available for
+// differential tests, old replays and curves outside the hybrid's domain.
 //
 // The frozen bounce-core search (src/core/bounce/engine/vca.cpp,
 // step_ball_next_collision_bezier) builds std::vectors on every call (58 heap

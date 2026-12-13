@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "bounce/live/live_playback.hpp"
 
-#include "bounce/live/rt_collision.hpp"
+#include "hybrid_collision.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -252,7 +252,7 @@ bool LivePlayback::compute_step(const bounce::core::engine::ActiveBall& ball,
   } else {
     const double x_bound = ball.init.vx > 0.0 ? domain_max_ : domain_min_;
     const CollisionSearchFn search =
-        search_ != nullptr ? search_ : &bounce::live::rt::step_ball_next_collision_bezier;
+        search_ != nullptr ? search_ : &rt::hybrid_collision;
     out = search(curve_, ball.init, ball.x_min, x_bound, ball.depart_segment,
                  ball.depart_s);
   }

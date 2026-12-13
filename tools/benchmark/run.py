@@ -273,17 +273,38 @@ def comparable(result):
     return data
 
 
+def expected_results(legacy):
+    expected = comparable(json.loads((HERE/"baseline.json").read_text()))
+    if not legacy:
+        # Preserve the frozen core checks. The old primary metrics contain
+        # extra post-impact energy fields that the raw core cannot report.
+        hybrid = json.loads((HERE/"hybrid.json").read_text())
+        for name, changes in hybrid["trajectories"].items():
+            row = expected["trajectories"][name]
+            row["core_live_equal"] = False
+            row["core_metrics"] = row["metrics"]
+            row["core_metrics"].pop("peak_relative_energy", None)
+            row.update(changes)
+        expected["physics_sha256"] = hybrid["physics_sha256"]
+    return expected
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--session1-probe", type=Path,
                         help="also verify each block hit against the original Session 1 executable")
-    parser.add_argument("--check", action="store_true", help="compare deterministic results to baseline.json")
+    parser.add_argument("--check", action="store_true", help="compare deterministic results to the selected reference")
+    parser.add_argument("--legacy", action="store_true", help="replay the original Session 1 live search")
     args = parser.parse_args()
-    subprocess.run(["cmake", "-S", HERE, "-B", BUILD, "-DCMAKE_BUILD_TYPE=Release"], check=True)
+    legacy = args.legacy or args.session1_probe is not None
+    print("Live search:", "Session 1 sampled" if legacy else "hybrid", flush=True)
+    subprocess.run(["cmake", "-S", HERE, "-B", BUILD, "-DCMAKE_BUILD_TYPE=Release",
+                    "-DBOUNCE_BENCHMARK_LEGACY=" + ("ON" if legacy else "OFF")], check=True)
     subprocess.run(["cmake", "--build", BUILD, "--target", "probe", "--parallel", "4"], check=True)
     result = dict(schema=1, environment=environment(),
                   trajectories={c["name"]: trajectories(c) for c in cases()},
                   blocks=[blocks(c) for c in block_cases()])
+    result["environment"]["live_search"] = "sampled" if legacy else "hybrid"
     output = BUILD/"results.json"
     output.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     print(output)
@@ -298,14 +319,17 @@ def main():
             check_block_hits(row, original, args.session1_probe.resolve())
         print("All block hits match the original probe at Session 1 display precision.")
     if args.check:
-        expected = comparable(json.loads((HERE/"baseline.json").read_text()))
+        expected = expected_results(legacy)
         actual = comparable(json.loads(output.read_text()))
+        if not legacy:
+            actual["physics_sha256"] = [row["physics_sha256"] for row in result["blocks"]]
         for key in expected.keys() | actual.keys():
             if expected.get(key) != actual.get(key):
                 print("Baseline differs:", key, file=sys.stderr)
                 ok = False
         if ok:
-            print("Trajectory fields and block aggregates match Session 1. Physics replays match. No MIDI comparison.")
+            reference = "Session 1" if legacy else "Session 4 live and Session 1 core"
+            print(f"Trajectory fields and block checks match {reference}. Physics replays match.")
     return 0 if ok else 1
 
 
