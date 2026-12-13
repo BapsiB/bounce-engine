@@ -1,5 +1,7 @@
 # How Bounce calculates and tests a bounce
 
+This research note comes from bouncing-synth at `a16cf6c7`. Links now point to the extracted code where available. Music and tempo results refer to the original instrument. The [Session 1 benchmark](tools/benchmark/README.md) extends the drift measurements below.
+
 Bounce predicts the next impact and uses its time to trigger a MIDI note. Between impacts, it calculates the ball’s position directly from its flight equation. The screen can refresh at any rate without changing the predicted rhythm.
 
 ## 1. Calculating the next bounce
@@ -30,7 +32,7 @@ Squaring $t$ can produce a term in $u^4$, so there can be up to four isolated in
 
 ![The ball leaves the bowl at u = 0.25 and returns at u = 0.75. Only the second intersection produces a new note.](assets/research/bezier-flight.svg)
 
-The [live solver](src/plugin/rt_collision.cpp) first searches in time. When the gap between ball and floor changes sign, it halves the interval repeatedly, then uses up to three Newton steps to refine the impact time. If that search finds no hit, it searches along each Bézier segment using the equation above. It keeps the earliest valid future contact.
+The [live solver](src/live/rt_collision.cpp) first searches in time. When the gap between ball and floor changes sign, it halves the interval repeatedly, then uses up to three Newton steps to refine the impact time. If that search finds no hit, it searches along each Bézier segment using the equation above. It keeps the earliest valid future contact.
 
 At impact, the component of velocity parallel to the floor stays unchanged. The perpendicular component reverses and is multiplied by the restitution coefficient $e$. For a unit surface normal $\mathbf n$ and incoming velocity $\mathbf v$, the outgoing velocity is
 
@@ -44,7 +46,7 @@ At $e=1$ the ideal bounce preserves speed. The new flight starts at the contact 
 
 | Case | What the engine does |
 |---|---|
-| Vertical drop | With $v_x=0$, the ball stays at one horizontal coordinate. [Playback](src/plugin/live_playback.cpp) finds the floor height there and solves the vertical quadratic directly. |
+| Vertical drop | With $v_x=0$, the ball stays at one horizontal coordinate. [Playback](src/live/live_playback.cpp) finds the floor height there and solves the vertical quadratic directly. |
 | Double bounce | The point the ball just left also solves the intersection equation. Rounding can put it a tiny distance into the future. The solver tracks the departure point and rejects hits too close to it in time or position. |
 | Grazing contact | A normal impact speed below approximately $10^{-9}$ world units per second counts as a graze and produces no bounce. |
 | Multiple segments | The fallback compares candidate times across segments. If two times are identical, the lower segment index wins. |
@@ -65,8 +67,8 @@ For each hit, subtract the reference time from the engine time. The largest abso
 |---|---|
 | [Flat floor and parabolic bowl](tools/dev/experiments/verify_t22_horizon.py), 1,000 hits each, 55-digit reference | Maximum timing error of 61 picoseconds on the flat floor and 234 nanoseconds in the bowl |
 | [Elastic motion on one higher-degree polynomial](tests/test_t18_invariants.cpp), 2,000 hits | Maximum relative energy change of $9.32\times10^{-10}$ |
-| [Live and offline Bézier searches](tests/plugin/test_rt_collision.cpp) | Identical results in 12,036 comparisons. This checks implementation agreement. |
-| [Tempo-locked centre drop](tests/plugin/test_tempo.cpp), 120 BPM, 48 kHz, one-beat fall | All 600 notes landed on the expected sample over ten simulated minutes. |
+| [Live and offline Bézier searches](tests/live/test_rt_collision.cpp) | Identical results in 12,036 comparisons. This checks implementation agreement. |
+| [Tempo-locked centre drop](https://github.com/BapsiB/bouncing-synth/blob/a16cf6c7/tests/plugin/test_tempo.cpp), 120 BPM, 48 kHz, one-beat fall | All 600 notes landed on the expected sample over ten simulated minutes. |
 
 In a [separate comparison](https://github.com/BapsiB/bouncing-synth/blob/a7e20dd2/outbox/OUT_121_P1A-REGATE-R3.md), eight scenes produced 200 impacts each in the expected order. Five met the original limits of 1 ns in time and $10^{-9}$ world units in horizontal position. After seeing the results, the project [relaxed both limits tenfold](https://github.com/BapsiB/bouncing-synth/blob/f5a0806c/docs/00_STATE.md). All eight passed on the same data. The worst timing error was 3.88 ns.
 

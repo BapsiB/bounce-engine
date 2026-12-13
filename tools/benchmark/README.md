@@ -1,12 +1,19 @@
-# Bounce · Session 1 baseline
+# Headless engine benchmark
 
-From the repository root, run
+Run from the engine repository with Git, Python 3.9+, CMake 3.20+ and a C++20 compiler on little-endian macOS or Linux.
 
 ```sh
+python3 tools/benchmark/test_benchmark.py
 python3 tools/benchmark/run.py --check
 ```
 
-Requires Git, Python 3.9+, CMake 3.20+ and a C++20 compiler on little-endian macOS or Linux. No downloads or JUCE. Omit `--check` to measure without comparing. Both commands replay every case and write `build/session1/results.json`. A match includes the known missed impact below. The [recorded run](baseline.json) contains inputs, environment and hashes. See the [extraction handover](HANDOVER.md).
+The probe links `bounce::engine` directly. Both measurement modes replay every case and write `build/benchmark/results.json`. Omit `--check` to skip the frozen comparison. [baseline.json](baseline.json) is the original Session 1 recording, including the known miss.
+
+* For all 17 trajectories, the comparison includes inputs, ordered event hashes, counts, replay and numerical summaries. Timing and provenance are excluded.
+* The six block workloads use the same initial conditions, half-sample horizon and presolve budget. Standalone timings cover physics only. Each run compares its full-precision hit hash to its own replay and checks the original workload inputs, counts, sequence checks and burst statistics. Session 1 combines display hits and MIDI in a single hash, so that hash cannot be compared directly to physics alone.
+* Optionally use `python3 tools/benchmark/run.py --check --session1-probe ../bouncing-synth/build/session1/probe` with the original, trusted Session 1 executable. This also verifies its combined stream against the frozen hash and compares each block's hits, including the original float conversions for position, normal and speed. It requires a separately built synth probe. The standalone library never links it.
+
+See the [Session 3 handover](HANDOVER.md) for the separate full adapter replay. The tables below describe the **original Session 1 run**.
 
 ## Long runs
 
@@ -54,5 +61,5 @@ Each synchronized run produced 48 blocks of 100 simultaneous impacts in ball-ID 
 ## Reading the results
 
 - All replay hashes matched. The core and live Bézier event streams matched on all nine paired cases. SHA-256 covers ordered fields encoded as little-endian doubles. Block hashes include hit and MIDI counts and payloads, excluding clocks.
-- `build/session1/<case>.f64` stores each aligned hit as three little-endian doubles. These are signed time error, its first difference (from zero initially), and signed x error. Peak interval error excludes the first fall. Energy uses post-impact $(v_x^2+v_y^2)/2+gy$ from live state or an aligned polynomial step replay.
+- `build/benchmark/<case>.f64` stores each aligned hit as three little-endian doubles. These are signed time error, its first difference (from zero initially), and signed x error. Peak interval error excludes the first fall. Energy uses post-impact $(v_x^2+v_y^2)/2+gy$ from live state or an aligned polynomial step replay.
 - Sequence checks cover counts, IDs, increasing times, repeats within 1e−9 in both time and x, expected bowl or wedge side and periodic phase slips of half a hit spacing. Beyond a short reference, counts and invariants alone cannot rule out missed hits.

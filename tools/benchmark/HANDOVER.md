@@ -1,12 +1,19 @@
-# Session 1 → extraction
+# Session 2 → Session 3
 
-The frozen comparison is [baseline.json](baseline.json) at production revision `5788a186`. Run `python3 tools/benchmark/run.py --check` from the project root before and after rewiring. It rebuilds the headless probe and compares inputs, field hashes, counts, replay and numerical summaries. Timing and provenance vary. Review changes in `build/session1/results.json` locally. Keep the baseline fixed during extraction.
+The engine is independent. The synth still uses its own sources. Start with the [API and build instructions](../../README.md) and [example](../../examples/drop.cpp).
 
-- [CMakeLists.txt](CMakeLists.txt) lists the measured sources. Preserve [floating-point flags](../../config/fp-determinism.cmake), subnormal handling and expression order.
-- [probe.cpp](probe.cpp) calls the vector-returning bulk APIs. The single-ball fixed array holds only 256 events. Polynomial routing depends on degree and restitution. The offline Bézier path skips vertical throws. [LivePlayback](../../src/plugin/live_playback.cpp) handles those separately and otherwise uses [rt_collision](../../src/plugin/rt_collision.cpp).
-- Preserve departure tracking, event fields, ordering and the distinction between exit and settling. [RtEngine](../../src/plugin/rt_engine.cpp) primes and solves ahead, then schedules MIDI at sample resolution. One simultaneous key can represent many collisions.
-- Treat the missed close pair as known behavior. A matching replay proves repeatability on this build. Correctness and performance need separate review.
+## Reconnect in the synth
 
-All 88 core tests, 30 live tests and 4 benchmark tests (`python3 tools/benchmark/test_benchmark.py`) passed. The editor changes recorded in `production_changes` are outside the measured sources.
+1. Link `bounce::engine` and remove duplicate physics translation units from the consuming targets. Keep the synth's setup parser, ball placement, UI, music controls, MIDI, host clock and scheduling there. Preserve the FP guard around priming and processing.
+2. Translate the normalized curve, gravity and ordered launches into `bounce::live::LiveSetup`. Pass each ball's ID, init and restitution. Keep the original setup on the synth side for pitch, note shape, tempo reference and line/single placement. Preallocate space for 100 launches. On a changed restart use `restart_with(gravity, span)`. Keep the old no-op when at start with the same count and gravity so primed contacts survive.
+3. Delegate stepping, poses, diagnostics, prediction and presolve to `LivePlayback`. Use `first_flight` for the one-ball preview. Keep the half-sample horizon, event order and float casts for display hits. Re-run the synth's **full** `python3 tools/benchmark/run.py --check` and its live tests after rewiring.
 
-Verification used the root `bounce-tests` target with the plugin disabled. For the live subset, configure the benchmark with `-DDOCTEST_DIR="$PWD/build/_deps/doctest-src"` (cached v2.4.11), build target `live-tests` and run `build/session1/live-tests`. The benchmark itself has no doctest dependency.
+## Evidence
+
+On macOS arm64, AppleClang 17 Release, the original synth passed the frozen check before extraction. The independent build passed 103 doctest cases (88 core, 12 live, 3 API), the example, the real-time allocation/subnormal check and five Python tests. All 17 trajectory results and six block workloads matched the [standalone comparisons](README.md), including 18,564 display hits with the original probe.
+
+A temporary copy of the synth used the original Session 1 driver, probe, cases, RtEngine and host transport. Its setup wrapper delegated physics to the new static library. All 30 live tests and the full frozen check passed, including six combined hit/MIDI hashes and synchronized note samples. The wrapper was for verification only. No plugin or DAW was tested. Timing is excluded. Both Bézier paths still miss the 7.63 µs pair.
+
+## Provenance
+
+The [frozen file](baseline.json) records production revision `5788a186`. Its SHA-256 is `7fb43e164d6f323360c4c6077e3ef22fab557175c321e41f3102cefb501306ff`. Keep it unchanged. The source checkout was `a16cf6c7b2c2de18d8df117eadc4aaa06a1a9a0e`. A path-filtered fast-export/import preserved 71 commits through `0f62ba9`. The [commit map](../../config/history-map.txt) relates the two histories. The original Session 1 handover is available via `git show 0f62ba9:tools/benchmark/HANDOVER.md`. The one-ball preview follows the source's `src/plugin/single_balls.cpp` at that checkout.
