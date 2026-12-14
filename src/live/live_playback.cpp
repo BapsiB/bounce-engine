@@ -2,6 +2,7 @@
 #include "bounce/live/live_playback.hpp"
 
 #include "hybrid_collision.hpp"
+#include "return_collision.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -255,6 +256,12 @@ bool LivePlayback::compute_step(const bounce::core::engine::ActiveBall& ball,
         search_ != nullptr ? search_ : &rt::hybrid_collision;
     out = search(curve_, ball.init, ball.x_min, x_bound, ball.depart_segment,
                  ball.depart_s);
+    // A rebound that lands on the spot it left moves too little in x for either search.
+    const auto back = rt::return_collision(curve_, ball.init, ball.x_min, x_bound,
+                                           ball.depart_segment, ball.depart_s);
+    if (back.found && (!out.found || back.t < out.t)) {
+      out = back;
+    }
   }
   return out.found;
 }

@@ -61,6 +61,8 @@ The default live search, stepping, restart and numeric accessors use fixed stora
 
 `LivePlayback` and `first_flight` use the [hybrid solver](../src/live/hybrid_collision.cpp) for increasing-x quadratic segments. It solves directly in time when x is linear and uses derivative roots to bracket quartic crossings otherwise. Vertical launches keep their separate lookup. Unsupported geometry falls back to the sampled search.
 
+Both searches require a minimum travel in x, so that a ball is not caught again where it left. A rebound that comes down on the spot it left travels less than that. `LivePlayback` finds it [separately](../src/live/return_collision.hpp) with either search, which lets a ball dropped from rest repeat a closed path. This relies on the departure recorded by the previous contact. A first launch that is vertical only to rounding, such as $v_x=10^{-15}$, is still missed.
+
 The hybrid recovers the first of the Session 1 contacts **7.63 µs apart**. Old launches may produce different trajectories or a different ordering of nearly simultaneous hits. To replay the old sampled search, call `playback.set_collision_search(bounce::live::rt::step_ball_next_collision_bezier)` before reset. Passing `nullptr` restores the default on the next reset. See the [solver comparison](../tools/session4/README.md) for measured tradeoffs.
 
 ## Offline calculations and limits

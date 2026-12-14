@@ -52,12 +52,18 @@ void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 
-int main(int argc, char**) {
+int main(int argc, char** argv) {
   if (!check_guard()) return 1;
   bounce::live::LiveSetup setup;
   using bounce::core::curve::compile_quadratic_bezier;
-  const bool quartic = argc > 1;
-  if (quartic) {
+  const bool quartic = argc > 1 && argv[1][0] == 'q';
+  // Rebounds that land on the spot they left: the 3:2 drop of tests/live/test_return.cpp.
+  const bool returns = argc > 1 && argv[1][0] == 'r';
+  if (returns) {
+    setup.curve.segments = {compile_quadratic_bezier({-4, 4}, {-1.2, 1.2}, {0, 0}),
+                            compile_quadratic_bezier({0, 0}, {1.2, 1.2}, {4, 4})};
+    setup.gravity = 10;
+  } else if (quartic) {
     setup.curve.segments = {compile_quadratic_bezier({-2.5, 1.25}, {-.75, 0}, {0, 0}),
                             compile_quadratic_bezier({0, 0}, {.75, 0}, {2.5, 1.25})};
     setup.gravity = 128;
@@ -65,8 +71,12 @@ int main(int argc, char**) {
     setup.curve.segments = {compile_quadratic_bezier({-2, 2}, {0, -2}, {2, 2})};
     setup.gravity = 64;
   }
-  for (int i = 0; i < 100; ++i)
-    setup.balls.push_back({i, {0, quartic ? 1.3125 : 1., i == 0 ? 0.0 : 8.0, 0, setup.gravity}, 1});
+  for (int i = 0; i < 100; ++i) {
+    if (returns)
+      setup.balls.push_back({i, {.625, 1.625, 0, 0, setup.gravity}, 1});
+    else
+      setup.balls.push_back({i, {0, quartic ? 1.3125 : 1., i == 0 ? 0.0 : 8.0, 0, setup.gravity}, 1});
+  }
   bounce::live::LivePlayback sim;
   sim.reset(setup);
 
@@ -77,7 +87,7 @@ int main(int argc, char**) {
   double next[100];
   for (int i = 1; i <= 8; ++i) {
     sim.clear_diag_events();
-    sim.advance_to(i * 0.25);
+    sim.advance_to(i * (returns ? 0.5 : 0.25));
     sim.diag_next_hits(next);
     sim.presolve(100);
   }
@@ -85,5 +95,6 @@ int main(int argc, char**) {
   sim.seek(0);
   measuring = false;
   if (allocations != 0) return 2;
-  return count >= 8 * 99 && sim.event_count() == 0 ? 0 : 3;
+  // In four seconds each returning ball hits seven times, the sixth on its first spot.
+  return count >= (returns ? 7 * 100 : 8 * 99) && sim.event_count() == 0 ? 0 : 3;
 }

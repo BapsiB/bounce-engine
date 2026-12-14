@@ -1,6 +1,6 @@
 # How Bounce calculates and tests a bounce
 
-This research note comes from bouncing-synth at `a16cf6c7`. Links now point to the extracted code where available. Music and tempo results refer to the original instrument. The [Session 1 benchmark](tools/benchmark/README.md) extends the drift measurements below.
+This research note comes from bounce-synth (formerly bouncing-synth) at `a16cf6c7`. Links now point to the extracted code where available. Music and tempo results refer to the original instrument. The [Session 1 benchmark](tools/benchmark/README.md) extends the drift measurements below.
 
 Bounce predicts the next impact and uses its time to trigger a MIDI note. Between impacts, it calculates the ball’s position directly from its flight equation. The screen can refresh at any rate without changing the predicted rhythm.
 
@@ -68,9 +68,9 @@ For each hit, subtract the reference time from the engine time. The largest abso
 | [Flat floor and parabolic bowl](tools/dev/experiments/verify_t22_horizon.py), 1,000 hits each, 55-digit reference | Maximum timing error of 61 picoseconds on the flat floor and 234 nanoseconds in the bowl |
 | [Elastic motion on one higher-degree polynomial](tests/test_t18_invariants.cpp), 2,000 hits | Maximum relative energy change of $9.32\times10^{-10}$ |
 | [Legacy live and offline Bézier searches](tests/live/test_rt_collision.cpp) | Identical results in 12,036 comparisons. This checks implementation agreement. |
-| [Tempo-locked centre drop](https://github.com/BapsiB/bouncing-synth/blob/a16cf6c7/tests/plugin/test_tempo.cpp), 120 BPM, 48 kHz, one-beat fall | All 600 notes landed on the expected sample over ten simulated minutes. |
+| [Tempo-locked centre drop](https://github.com/BapsiB/bounce-synth/blob/a03a418b/tests/plugin/test_tempo.cpp), 120 BPM, 48 kHz, one-beat fall | All 600 notes landed on the expected sample over ten simulated minutes. |
 
-In a [separate comparison](https://github.com/BapsiB/bouncing-synth/blob/a7e20dd2/outbox/OUT_121_P1A-REGATE-R3.md), eight scenes produced 200 impacts each in the expected order. Five met the original limits of 1 ns in time and $10^{-9}$ world units in horizontal position. After seeing the results, the project [relaxed both limits tenfold](https://github.com/BapsiB/bouncing-synth/blob/f5a0806c/docs/00_STATE.md). All eight passed on the same data. The worst timing error was 3.88 ns.
+In a separate comparison, eight scenes produced 200 impacts each in the expected order. Five met the original limits of 1 ns in time and $10^{-9}$ world units in horizontal position. After seeing the results, the project relaxed both limits tenfold. All eight passed on the same data. The worst timing error was 3.88 ns. The original records of this comparison are not published.
 
 These tests cover specific trajectories and durations. **They do not establish zero drift indefinitely.**
 
