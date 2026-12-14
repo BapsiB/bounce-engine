@@ -2,6 +2,30 @@
 
 A C++20 library for predicting impacts of point masses under constant gravity on polynomial and piecewise Bézier curves. The caller supplies the initial conditions and a clock in seconds. There is no audio, UI or file-format dependency in the library.
 
+**The goal is minimal drift:** impacts should still land on time after hours of bouncing. The engine does not advance in small time steps. It solves the flight equation for the next impact and moves straight to it, so by design the result should not depend on the frame rate. What remains is the rounding of double-precision arithmetic, which the measurements below track.
+
+## Drift and precision
+
+After 100,000 bounces on a flat floor, about 25 hours of simulated time, the live engine is **45 nanoseconds** off the exact answer.
+
+| Live run, no energy loss | Bounces | Simulated time | Largest timing error |
+|---|---:|---:|---:|
+| Flat floor, vertical drop | 100,000 | 24.8 h | 45 ns |
+| Centred bowl | 100,000 | 39.3 h | 232 ns |
+| Two-segment curve, periodic orbit | 100,000 | 55.6 h | 0.00003 ns |
+| V-shaped floor, sensitive launch | 64 | 56 s | 88 ms |
+
+The first three rows repeat a regular pattern and are compared with exact formulas. The last is compared with a high-precision simulation.
+
+- **Position:** the largest horizontal error in the three long runs is about 10⁻¹⁴ world units.
+- **Energy:** the largest relative error in those runs is below 10⁻¹⁴.
+- **Single impacts:** the live solver found all 185 expected first hits in a 306-launch test, with no false hits. The largest timing error was 2.2 × 10⁻¹⁶ s.
+- **Speed:** 0.8 to 9 µs of CPU time per bounce on an arm64 Mac, depending on the curve.
+
+**Low drift is not guaranteed on every curve.** On some shapes, such as the V-shaped floor, each bounce amplifies tiny rounding errors until the path itself changes. These figures describe the tested cases only. See the [solver report](tools/session4/README.md) and [benchmark](tools/benchmark/README.md) for the methods and full results.
+
+**Not tested yet: poor frame rates.** We have not measured how the engine behaves when updates are slow or irregular. Those tests are coming soon.
+
 ## Build and run
 
 Use CMake 3.20+ with a C++20 compiler. The test tools use `std::format`. The library has no third-party dependencies and the doctest header is included for offline tests.
@@ -24,28 +48,13 @@ target_link_libraries(my_target PRIVATE bounce::engine)
 
 Include [`<bounce/engine.hpp>`](include/bounce/engine.hpp). The target exports C++20 and the original [floating-point flags](config/fp-determinism.cmake). Keep round-to-nearest and gradual underflow. On threads that flush subnormals, hold a `bounce::live::ScopedIeeeSubnormals` around physics work, including priming. It restores the prior flush settings on x86 and AArch64. Other architectures rely on the caller's environment.
 
-## Live API
+## Documentation
 
-The [drop example](examples/drop.cpp) uses [`bounce::live::LivePlayback`](include/bounce/live/live_playback.hpp). Each instance owns a copy of its inputs. Use it from one thread at a time.
+- [Using the engine](docs/api.md): a worked example, the live and offline APIs, and their limits
+- [How it works](RESEARCH.md): the maths, edge cases and precision tests
+- [Benchmark](tools/benchmark/README.md): how drift and CPU time are measured
+- [Solver comparison](tools/session4/README.md): the current solver against the earlier one
 
-1. Fill `LiveSetup` with connected quadratic segments ordered left to right, positive gravity and up to 100 balls with distinct integer IDs. Each launch has position, velocity and restitution in [0, 1]. Setup gravity overrides `init.g`. Reset joins each segment to the previous endpoint and derives the domain from the three controls. The vertical lookup assumes increasing x.
-2. Call `reset(setup)` off the real-time thread. Optional `prime()` fills the per-ball caches. Call `advance_to(0)` to populate `peek_next_event_time(t)`. A predicted contact can still be rejected as a graze. For offline previews, `first_flight(setup, index, gravity)` returns the pending time and position.
-3. Before each `advance_to(seconds)`, call `clear_diag_events()`. Read `diag_events()` and `diag_hit_points()` before the next mutation. Events are ordered by absolute time, ball ID and segment index. The event's `s` is world x, `vx` is outgoing and `seq` starts at zero. Hit points orient the normal toward the outgoing side. `diag_next_hits(span)` reports the next known hit per event, or infinity.
-4. Use `state(index)` for flight origin, velocity, departure coordinates and stop flags. `pose(index, t)` evaluates the current flight without applying contacts. Use the array index here, even if the ball ID differs. A ball with no further contact continues free flight. A physically settled ball stays at its last contact.
-5. Call `presolve(budget)` to cache later contacts. `set_gravity(g)` applies at each ball's next accepted rebound. `restart()` rewinds and `restart_with(g, launches)` replaces the launches on the current curve. Seeking backward restarts the simulation.
-
-The default live search, stepping, restart and numeric accessors use fixed storage after reset. `reset`, `first_flight`, text diagnostics (`debug_ball`) and offline simulation can allocate. Each advance processes at most 256 candidate steps, including rejected contacts. Use short time slices. A large seek may exhaust that budget before reaching every contact. Check `diag_dropped()` if accumulating across advances.
-
-### Live search and replay compatibility
-
-`LivePlayback` and `first_flight` use the [hybrid solver](src/live/hybrid_collision.cpp) for increasing-x quadratic segments. It solves directly in time when x is linear and uses derivative roots to bracket quartic crossings otherwise. Vertical launches keep their separate lookup. Unsupported geometry falls back to the sampled search.
-
-The hybrid recovers the first of the Session 1 contacts **7.63 µs apart**. Old launches may produce different trajectories or a different ordering of nearly simultaneous hits. To replay the old sampled search, call `playback.set_collision_search(bounce::live::rt::step_ball_next_collision_bezier)` before reset. Passing `nullptr` restores the default on the next reset. See the [solver comparison](tools/session4/README.md) for measured tradeoffs.
-
-## Offline calculations and limits
-
-[`bounce::core::engine`](include/bounce/engine/collision_sim.hpp) exposes ballistic motion, [collision prediction](include/bounce/engine/vca.hpp) and bulk simulation. The single-ball array holds 256 events. The vector APIs support five balls and up to one million events. Polynomial routing depends on degree and restitution. The raw Bézier search skips vertical throws. Live playback handles them separately.
-
-The offline Bézier path and legacy live search still miss the close pair. See [research](RESEARCH.md) and [benchmark methods and results](tools/benchmark/README.md). Replays check the tested cases on the current build. They do not prove root completeness, indefinite stability or real-time deadlines.
+## Licence
 
 Released under [GPL-3.0-only](COPYING). See [third-party notices](THIRD_PARTY.md).
