@@ -23,7 +23,7 @@ add_executable(bounce-tests
   test_t17_invariants.cpp test_t18_invariants.cpp test_t19_regressions.cpp
   test_t20_regressions.cpp test_t22_numerics_repair.cpp
   live/test_rt_collision.cpp live/test_live_playback_rt.cpp live/test_presolve.cpp
-  live/test_api.cpp live/test_return.cpp)
+  live/test_api.cpp live/test_return.cpp live/test_corner.cpp)
 target_link_libraries(bounce-tests PRIVATE bounce-test-support)
 target_include_directories(bounce-tests PRIVATE ../third_party)
 target_compile_definitions(bounce-tests PRIVATE BOUNCE_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

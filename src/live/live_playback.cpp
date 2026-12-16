@@ -47,6 +47,143 @@ bounce::core::engine::ReflectedVelocity reflect_bezier(
   return out;
 }
 
+// A contact this near a corner's point, relative to the corner's size, is taken on the point.
+// Far above the searches' floor (2^-40 of that size), under which a second contact is lost,
+// and above the 1e-9 by which a vertical drop finds a piece past its end.
+constexpr double kCornerReach = 1e-8;
+// Pieces meeting at less of an angle than this (its sine) meet smoothly: no corner.
+constexpr double kCornerTurn = 1e-9;
+// Most reflections a ball makes inside a corner (an elastic one makes fewer than 180 degrees
+// over the corner's angle): a corner sharper than a fifth of a degree sends it straight back.
+constexpr int kCornerReflections = 1024;
+
+// How a ball leaves a contact: its velocity, and the normal it is pushed along (unit, towards
+// the side it leaves on), with its speed along it before and after.
+struct Bounce {
+  bounce::core::curve::UnitNormal n{};
+  double impact_speed = 0.0;
+  bounce::core::engine::ReflectedVelocity out{};
+};
+
+double dot(double vx, double vy, bounce::core::curve::UnitNormal n) {
+  return vx * n.nx + vy * n.ny;
+}
+
+// A corner that holds the ball: two pieces meeting at an angle, the ball on the inside (a V's
+// bottom). A ball that meets its point meets both pieces at once. The touched piece's normal
+// alone sent it straight under the other piece, which it met again at no distance, nearer
+// than any search can see: it fell through. Here it bounces off both, as a ball beside the
+// point would: off one piece, then the other, until it leaves above both. Which piece is met
+// first decides where it goes, and on the point neither is, so it leaves by the mean of the
+// two ways, at their speed. In a right-angled corner both ways send it back the way it came;
+// dropped into a symmetric V, it goes straight back up. False when (x, y) is no such point.
+bool corner_bounce(const bounce::core::curve::CompiledPiecewiseBezier& curve, int seg, double x,
+                   double y, double vx, double vy, double restitution, Bounce& out) {
+  using bounce::core::curve::BezierKind;
+  using bounce::core::curve::UnitNormal;
+  using bounce::core::curve::Vec2;
+  const int count = static_cast<int>(curve.segments.size());
+  if (seg < 0 || seg >= count) {
+    return false;
+  }
+  const auto& here = curve.segments[static_cast<std::size_t>(seg)];
+  // The touched piece's end that meets a neighbour, the nearer one.
+  int other = -1;
+  double here_s = 0.0;
+  double other_s = 0.0;
+  Vec2 point{};
+  double nearest = std::numeric_limits<double>::infinity();
+  const auto consider = [&](int o, double hs, double os, Vec2 p) {
+    const double d = std::hypot(x - p.x, y - p.y);
+    if (d < nearest) {
+      nearest = d;
+      other = o;
+      here_s = hs;
+      other_s = os;
+      point = p;
+    }
+  };
+  if (seg + 1 < count) {
+    consider(seg + 1, 1.0, 0.0, here.control[here.kind == BezierKind::Quadratic ? 2 : 3]);
+  }
+  if (seg > 0) {
+    consider(seg - 1, 0.0, 1.0, here.control[0]);
+  }
+  if (other < 0 ||
+      !(nearest <= kCornerReach * std::max({1.0, std::abs(point.x), std::abs(point.y)}))) {
+    return false;
+  }
+  const auto& there = curve.segments[static_cast<std::size_t>(other)];
+  UnitNormal a = bounce::core::curve::normal(here, here_s);
+  UnitNormal b = bounce::core::curve::normal(there, other_s);
+  // Both towards the ball (pieces in a row turn their normals to the same side): it comes
+  // into the piece it touched.
+  if (dot(vx, vy, a) > 0.0) {
+    a = {-a.nx, -a.ny};
+    b = {-b.nx, -b.ny};
+  }
+  // The other piece leaves the point towards the ball's side of the touched one.
+  Vec2 away = bounce::core::curve::deriv(there, other_s);
+  if (other_s == 1.0) {
+    away = {-away.x, -away.y};
+  }
+  if (!(dot(away.x, away.y, a) > kCornerTurn * std::hypot(away.x, away.y))) {
+    return false;
+  }
+  const auto off = [restitution](double& wx, double& wy, UnitNormal n) {
+    const double wn = dot(wx, wy, n);
+    wx -= (1.0 + restitution) * wn * n.nx;
+    wy -= (1.0 + restitution) * wn * n.ny;
+  };
+  // Off the pieces in turn, the touched one first or the other, off each only while it goes
+  // into it, until it goes into neither.
+  const auto leave = [&](bool touched_first, double& wx, double& wy) {
+    wx = vx;
+    wy = vy;
+    bool on_a = touched_first;
+    for (int i = 0; i < kCornerReflections; ++i, on_a = !on_a) {
+      const bool into_a = dot(wx, wy, a) < 0.0;
+      const bool into_b = dot(wx, wy, b) < 0.0;
+      if (!into_a && !into_b) {
+        return true;
+      }
+      off(wx, wy, (on_a ? into_a : !into_b) ? a : b);
+    }
+    return false;
+  };
+  double ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0;
+  double wx = -restitution * vx; // a corner too sharp to leave: straight back
+  double wy = -restitution * vy;
+  if (leave(true, ax, ay) && leave(false, bx, by)) {
+    if (dot(vx, vy, a) == dot(vx, vy, b) && restitution == 1.0) {
+      // Both walls met as hard (down a symmetric V's middle): the two ways mirror each other
+      // and their mean goes straight back, at the speed it came. Exactly, as off a level floor.
+      wx = -vx;
+      wy = -vy;
+    } else {
+      const double mx = 0.5 * (ax + bx);
+      const double my = 0.5 * (ay + by);
+      const double len = std::hypot(mx, my);
+      const double speed = 0.5 * (std::hypot(ax, ay) + std::hypot(bx, by));
+      wx = len > 0.0 ? mx * (speed / len) : 0.0;
+      wy = len > 0.0 ? my * (speed / len) : 0.0;
+    }
+  }
+  // Pushed along the change in its velocity.
+  const double px = wx - vx;
+  const double py = wy - vy;
+  const double push = std::hypot(px, py);
+  if (!(push > 0.0) || !std::isfinite(push)) {
+    return false;
+  }
+  out.n = {px / push, py / push};
+  out.impact_speed = std::abs(dot(vx, vy, out.n));
+  out.out.vx = wx;
+  out.out.vy = wy;
+  out.out.normal_speed_out = std::abs(dot(wx, wy, out.n));
+  return true;
+}
+
 // Locate curve sample at world x (segment + s + y). Needed for vertical drops:
 // frozen step_ball_next_collision_bezier early-outs when vx==0.
 bool locate_bezier_at_x(const bounce::core::curve::CompiledPiecewiseBezier& curve, double x,
@@ -263,6 +400,16 @@ bool LivePlayback::compute_step(const bounce::core::engine::ActiveBall& ball,
       out = back;
     }
   }
+  if (out.found) {
+    // On a corner that holds the ball, it is pushed along the corner's normal, not the
+    // touched piece's: what it meets, and how hard, is the corner's.
+    Bounce corner{};
+    if (corner_bounce(curve_, out.segment_index, out.x, out.y, ball.init.vx,
+                      ball.init.vy - ball.init.g * out.t, ball.restitution, corner)) {
+      out.impact_speed = corner.impact_speed;
+      out.accepted = bounce::core::engine::impact_at_or_above_graze(corner.impact_speed);
+    }
+  }
   return out.found;
 }
 
@@ -325,8 +472,17 @@ LivePlayback::Transition LivePlayback::transition(
     next.x_min = next_x_min(step.x, ball.init.vx);
     return out;
   }
-  const auto& segment = curve_.segments[static_cast<std::size_t>(step.segment_index)];
-  out.reflected = reflect_bezier(segment, step.segment_s, ball.init.vx, vy_contact, ball.restitution);
+  Bounce corner{};
+  if (corner_bounce(curve_, step.segment_index, step.x, step.y, ball.init.vx, vy_contact,
+                    ball.restitution, corner)) {
+    out.reflected = corner.out;
+    out.normal = corner.n;
+  } else {
+    const auto& segment = curve_.segments[static_cast<std::size_t>(step.segment_index)];
+    out.reflected =
+        reflect_bezier(segment, step.segment_s, ball.init.vx, vy_contact, ball.restitution);
+    out.normal = bounce::core::curve::normal(segment, step.segment_s);
+  }
   if (bounce::core::engine::should_settle_after_bounce(ball.restitution,
                                                       out.reflected.normal_speed_out)) {
     out.settles = true;
@@ -485,9 +641,7 @@ int LivePlayback::advance_to(double t_abs) {
       continue;
     }
 
-    const auto& segment =
-        curve_.segments[static_cast<std::size_t>(chosen_step.segment_index)];
-    const auto n = bounce::core::curve::normal(segment, chosen_step.segment_s);
+    const auto n = tr.normal;
     const auto& reflected = tr.reflected;
 
     bounce::core::events::CollisionEvent event{};

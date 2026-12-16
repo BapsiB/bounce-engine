@@ -200,6 +200,7 @@ private:
     bounce::core::engine::ActiveBall next{};
     bool settles = false;
     bounce::core::engine::ReflectedVelocity reflected{};
+    bounce::core::curve::UnitNormal normal{}; // the one it was pushed along
   };
   Transition transition(const bounce::core::engine::ActiveBall& ball,
                         const bounce::core::engine::BallCollisionStep& step, double t_abs) const;
